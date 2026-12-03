@@ -710,8 +710,16 @@ export function makeSkyEquirect(size = 1024, sunDir) {
 }
 
 // ---------------------------------------------------------------- 商场招牌
-export function makeMallSign(size = 1024) {
-  const W = size, H = size / 2;
+/**
+ * 招牌贴图。宽高比必须与牌子平面的宽高比一致（由调用方传入），
+ * 否则文字会被拉伸/超出牌子边界。
+ * 之前固定 H = size/2（2:1），而牌子是 23.4 x 5.0（4.68:1），
+ * 文字按 2:1 画好后被横向压扁，同时 5 个字的实际宽度 1125px > 画布 1024px，
+ * 结果是「文字长度超出牌子」。
+ */
+export function makeMallSign(size = 1024, aspect = 4.68) {
+  const W = Math.max(256, Math.round(size));
+  const H = Math.max(96, Math.round(W / aspect));
   const c = makeCanvas(W, H);
   const ctx = c.getContext('2d');
 
@@ -723,17 +731,38 @@ export function makeMallSign(size = 1024) {
   ctx.fillRect(0, 0, W, H);
 
   // 只保留中文「牛奶缤纷城」（去掉牛奶瓶图标与英文）
+  const text = '牛奶缤纷城';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(140,205,255,0.65)';
-  ctx.shadowBlur = Math.round(H * 0.075);
   ctx.fillStyle = '#ffffff';
-  ctx.font = `bold ${Math.round(H * 0.44)}px "PingFang SC","Microsoft YaHei",sans-serif`;
-  ctx.fillText('牛奶缤纷城', W * 0.5, H * 0.52);
+
+  // 先按占画布宽度算字号，再用 measureText 精确回收，
+  // 保证文字总宽 <= 画布宽度的 78%（左右各留 11% 边距），永不溢出。
+  const maxTextW = W * 0.78;
+  let fontPx = Math.round(H * 0.52);
+  const family = '"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif';
+  ctx.font = `bold ${fontPx}px ${family}`;
+  const measured = ctx.measureText(text).width || fontPx * text.length;
+  if (measured > maxTextW) {
+    fontPx = Math.floor((fontPx * maxTextW) / measured);
+    ctx.font = `bold ${fontPx}px ${family}`;
+  }
+  // 双保险：仍然超出就继续压（部分环境 measureText 返回 0）
+  let guard = 0;
+  while (guard++ < 24) {
+    const w = ctx.measureText(text).width || fontPx * text.length;
+    if (w <= maxTextW) break;
+    fontPx = Math.floor(fontPx * 0.94);
+    ctx.font = `bold ${fontPx}px ${family}`;
+  }
+
+  ctx.shadowColor = 'rgba(140,205,255,0.65)';
+  ctx.shadowBlur = Math.max(2, Math.round(H * 0.07));
+  ctx.fillText(text, W * 0.5, H * 0.50);
   ctx.shadowBlur = 0;
 
   // 底部灯带
-  const band = ctx.createLinearGradient(0, H * 0.88, 0, H);
+  const band = ctx.createLinearGradient(0, H * 0.86, 0, H);
   band.addColorStop(0, 'rgba(120,200,255,0)');
   band.addColorStop(1, 'rgba(120,200,255,0.5)');
   ctx.fillStyle = band;
@@ -742,6 +771,7 @@ export function makeMallSign(size = 1024) {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  tex.userData = { fontPx, maxTextW, W, H };
   return tex;
 }
 
@@ -778,7 +808,9 @@ export function buildTextureSet(q) {
   const waterN = makeWaterNormal(q.waterDetail >= 2 ? 256 : 128);
   const waterN2 = makeWaterNormal2(q.waterDetail >= 2 ? 256 : 128);
   const sky = makeSkyEquirect(q.key === 'ultra' ? 2048 : q.key === 'standard' ? 1024 : 512, { x: 0.46, y: 0.4, z: -0.79 });
-  const mallSign = makeMallSign(q.textureSize >= 512 ? 1024 : 512);
+  // 招牌贴图宽高比必须与牌子平面一致：牌子 signW-0.6 = 23.4 宽、signH = 5.0 高
+  const SIGN_ASPECT = 23.4 / 5.0;
+  const mallSign = makeMallSign(q.textureSize >= 512 ? 1024 : 512, SIGN_ASPECT);
   const mallGlass = makeMallGlass(q.textureSize >= 512 ? 512 : 256);
 
   return {

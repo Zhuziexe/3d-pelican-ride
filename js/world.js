@@ -1012,6 +1012,21 @@ function buildCity(q, mats) {
     return true;
   };
 
+  // 商场占地：房子绝对不能与之相交（之前有一栋整个嵌进了商场楼体）。
+  // 商场 W54 x D42，中心在 MALL_POS，法线方向就是它的"正面朝向"。
+  // 用「沿墙向 + 离墙向」的矩形半尺寸做精确判定，比圆形更贴合实际形状。
+  const MALL_HALF_W = 27, MALL_HALF_D = 21, MALL_PAD = 6;
+  const mallClear = (x, z, halfW, halfD) => {
+    const dx = x - MALL_POS.x, dz = z - MALL_POS.z;
+    // 商场局部坐标：along 沿墙面，out 垂直于墙面
+    const along = dx * (-MALL_POS.nz) + dz * MALL_POS.nx;
+    const out = dx * MALL_POS.nx + dz * MALL_POS.nz;
+    // 用两物体 AABB（各自局部）之和做分离轴判定
+    const sumAlong = halfW + MALL_HALF_W + MALL_PAD;
+    const sumOut = halfD + MALL_HALF_D + MALL_PAD;
+    return Math.abs(along) > sumAlong || Math.abs(out) > sumOut;
+  };
+
   // 步长决定沿街房子的密度：越小越密
   const stride = Math.max(1, Math.round(3 / Math.max(0.4, q.propDensity)));
   for (let i = 0; i < citySamples.length; i += stride) {
@@ -1034,6 +1049,8 @@ function buildCity(q, mats) {
       // 占地半径 + 间距余量，房子不粘连但仍成街区
       const plotR = Math.hypot(w, dp) * 0.5 + 2.2;
       if (!plotFree(px, pz, plotR)) continue;
+      // 与商场做精确净空判定：房子绝对不能嵌进商场楼体
+      if (!mallClear(px, pz, w * 0.5, dp * 0.5)) continue;
       plotted.push({ x: px, z: pz, r: plotR });
       const pick = rnd();
       const b = pick > 0.86 ? facadesB : pick > 0.45 ? facadesA : facadesC;

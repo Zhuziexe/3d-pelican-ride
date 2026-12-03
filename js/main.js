@@ -5,6 +5,7 @@ import { World } from './world.js';
 import { Rider } from './actor.js';
 import { routePointAt, routeTangentAt, deckHeightAt, zoneLabelAt, terrainHeight, ROUTE_LENGTH } from './track.js';
 import { estimateRefreshRate, FrameStats, QualityAdapter, benchmark, modeLabel } from './perf.js';
+import { capturePhoto, inIframe, isSameOriginIframe, supportsOPFS, listOPFSPhotos } from './photo.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -46,7 +47,10 @@ class App {
 
     this._initRenderer();
     this._initScene();
-    this._initWorld();
+    // 世界延迟到点「开始骑行」时构建：遮罩不透明、不需要 3D，
+    // 这样首屏（选画质 + 检测性能）几乎瞬开，切模式也不会卡。
+    this.world = null;
+    this._worldDirty = true;
     this._snapCamera();
     this._initUI();
     this._bindInput();
@@ -157,6 +161,8 @@ class App {
       this.world = null;
     }
     this.world = new World(this.scene, this.renderer, this.modeKey);
+    this._worldModeKey = this.modeKey;
+    this._worldDirty = false;
     if (!this.rider) {
       this.rider = new Rider(this.quality);
       this.scene.add(this.rider.group);
@@ -219,6 +225,71 @@ class App {
     $('stop-btn').addEventListener('click', () => {
       if (!this.overlayOpen) this.finishLap();
     });
+
+    // ---- 拍照
+    this._photoBusy = false;
+    const photoBtn = $('photo-btn');
+    if (photoBtn) {
+      // 提前告知照片去向，避免用户不知道存哪了
+      if (isSameOriginIframe() && supportsOPFS()) {
+        photoBtn.title = '拍照并保存到图库 OPFS/Pictures/';
+      } else if (inIframe()) {
+        photoBtn.title = '拍照并下载（跨源 iframe，无法写入图库）';
+      } else {
+        photoBtn.title = '拍照并下载到本地';
+      }
+    }
+    $('photo-btn').addEventListener('click', () => this.takePhoto());
+    const preview = $('shot-preview');
+    preview.addEventListener('click', () => preview.classList.add('hidden'));
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !preview.classList.contains('hidden')) {
+        preview.classList.add('hidden');
+      }
+    });
+  }
+
+  // ------------------------------------------------------------ 拍照
+  /** 渲染一帧（同步完成，供截图用） */
+  _renderSync() {
+    if (!this.world) return;
+    this._updateCamera(0.016);
+    this.world.update(0.016, this.camera);
+    this._updateSunShadow();
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  async takePhoto() {
+    const btn = $('photo-btn');
+    if (this._photoBusy) return;
+    this._photoBusy = true;
+    btn.disabled = true;
+    btn.textContent = '拍照中…';
+    try {
+      const canvas = this.renderer.domElement;
+      const res = await capturePhoto(() => this._renderSync(), canvas);
+
+      // 缩略图预览：用 capturePhoto 内部刚抓到的 dataURL（不能事后再 toDataURL，
+      // 那时绘制缓冲已被合成清空，会得到空白图）
+      $('shot-img').src = res.dataURL;
+      $('shot-preview').classList.remove('hidden');
+
+      if (res.mode === 'opfs') {
+        const n = await listOPFSPhotos();
+        this.notify(`已保存到图库 · ${res.dir}/${res.name}（共 ${n.length} 张）`);
+      } else if (res.fallback) {
+        this.notify(`图库不可用（${res.fallback}），已改为下载 ${res.filename}`);
+      } else {
+        this.notify(`已下载 ${res.filename}`);
+      }
+    } catch (err) {
+      console.warn('photo failed', err);
+      this.notify(`拍照失败：${(err && err.message) || err}`);
+    } finally {
+      this._photoBusy = false;
+      btn.disabled = false;
+      btn.textContent = '拍照';
+    }
   }
 
   _syncPauseBtn() {
@@ -235,6 +306,12 @@ class App {
   }
 
   // ------------------------------------------------------------ 画质切换
+  /**
+   * 切画质。关键：遮罩期间「绝不重建世界」。
+   * 重建世界 = 重新生成程序化贴图 + 重建全部几何 + 上传 GPU，耗时 0.5~1.5s，
+   * 这就是"切换模式会卡一下"的唯一原因（遮罩本来就不渲染，不是渲染慢）。
+   * 做法：遮罩期间只记下目标档位并标脏，等到点「开始骑行」时再一次性构建。
+   */
   applyQuality(modeKey, opts = {}) {
     const { silent = false, temporary = false } = opts;
     const q = QUALITY[modeKey];
@@ -242,23 +319,30 @@ class App {
     const sameMode = this.modeKey === modeKey && !!this.world;
     this.modeKey = modeKey;
     this.quality = q;
+
+    // ---- 这些是"改个数值就生效"的廉价参数，立刻应用（不卡）
     this.scene.background.set(q.fogColor);
     this.renderer.shadowMap.enabled = q.shadow;
     this.hemi.intensity = q.shadow ? 0.85 : 1.1;
     this.renderer.toneMappingExposure = q.key === 'ultra' ? 1.08 : q.key === 'standard' ? 1.05 : 1.10;
     this._applyDpr();
     this._applyShadowSettings();
-    if (!sameMode) {
-      this._initWorld();
-    } else if (this.scene.fog) {
+
+    if (this.scene.fog) {
       this.scene.fog.near = q.fogNear;
       this.scene.fog.far = q.fogFar;
       this.scene.fog.color.set(q.fogColor);
     }
+
+    if (!sameMode && !temporary) {
+      // 性能检测（temporary）只改运行时参数，不重建几何；
+      // 骑行中切换必须立刻重建；遮罩期间则延后到点「开始骑行」。
+      if (this.running) this._initWorld();
+      else this._worldDirty = true;
+    }
+
     this._syncModeButtons();
     $('hud-mode').textContent = q.label;
-    // 遮罩不透明：切模式无需渲染，开始骑行时自然出首帧
-    if (this.running) this._needsRender = true;
     if (!silent) {
       saveMode(modeKey);
       this.notify(`已切换到${q.label} · ${q.sub}`);
@@ -325,6 +409,25 @@ class App {
 
   // ------------------------------------------------------------ 骑行
   startRide() {
+    const needBuild = this._worldDirty || !this.world;
+    if (needBuild) {
+      // 构建世界要 0.5~1.5s。先把遮罩切成"正在生成场景"，让这一帧先画出来，
+      // 再在下一帧做重活 —— 否则玩家点下去是"瞬间黑一下然后才动"。
+      $('overlay-sub').textContent = '正在生成场景…';
+      this._worldDirty = false;
+      const build = () => {
+        this._initWorld();
+        this._beginRide();
+      };
+      if (this.world) build();               // 已有世界（只是档位变了）：直接重建
+      else requestAnimationFrame(() => requestAnimationFrame(build));
+      return;
+    }
+    this._beginRide();
+  }
+
+  /** 真正的开骑逻辑（世界已就绪） */
+  _beginRide() {
     this.lapT = 0;
     this.running = true;
     this.overlayOpen = false;
@@ -396,12 +499,21 @@ class App {
       if (this.noticeTimer <= 0) $('notice').classList.add('hidden');
     }
 
-    // ---- 遮罩期间不渲染 3D（不让 GPU 空转，切模式时也不卡）
+    // ---- 遮罩期间不渲染 3D（不让 GPU 空转，切模式也不卡）
     if (!this.running) {
+      // 性能检测例外：必须在遮罩期间真实出帧，否则测到的是"空转 60fps"，
+      // 检测结果会虚高。
+      if (this.benchRunning && this.world) {
+        this.stats.push({ dt: dtRaw * 1000, t: now });
+        this._updateCamera(dt);
+        this.world.update(dt, this.camera);
+        this._updateSunShadow();
+        this.renderer.render(this.scene, this.camera);
+        return;
+      }
       // 遮罩期间：完全不渲染 3D，GPU 占用为 0。
-      // 只在必要时（首次进入 / 切换模式 / 窗口尺寸变化）补渲染一帧，
-      // 这一帧只画一次，之后画面就静止在 canvas 上（无动画、无循环）。
-      if (this._needsRender) {
+      // 世界尚未构建时什么都不做 —— 不构建、不渲染。
+      if (this._needsRender && this.world) {
         this._needsRender = false;
         this._updateCamera(1.0);
         this.world.update(0.016, this.camera);
@@ -409,6 +521,11 @@ class App {
         this.renderer.render(this.scene, this.camera);
       }
       return;
+    }
+
+    // 骑行已开始但世界还没构建 / 档位对不上（点开始时已构建，这里兜底）
+    if (!this.world || this._worldModeKey !== this.modeKey) {
+      this._initWorld();
     }
 
     this.stats.push({ dt: dtRaw * 1000, t: now });
@@ -532,6 +649,8 @@ class App {
 
     try {
       if (!this.refreshHz) this.refreshHz = await estimateRefreshRate(36);
+      // 检测要真实渲染：遮罩期间也必须先把世界建起来（只建这一次）
+      if (!this.world) this._initWorld();
       const res = await benchmark(this, this.refreshHz);
       res.hardware = this.hardware;
       res.glRenderer = this.glInfo.renderer;
