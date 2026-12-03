@@ -5,7 +5,7 @@ import { World } from './world.js';
 import { Rider } from './actor.js';
 import { routePointAt, routeTangentAt, deckHeightAt, zoneLabelAt, terrainHeight, ROUTE_LENGTH } from './track.js';
 import { estimateRefreshRate, FrameStats, QualityAdapter, benchmark, modeLabel } from './perf.js';
-import { capturePhoto, inIframe, isSameOriginIframe, listOPFSPhotos } from './photo.js';
+import { capturePhoto, inIframe, isSameOriginIframe } from './photo.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -226,7 +226,7 @@ class App {
       if (!this.overlayOpen) this.finishLap();
     });
 
-    // ---- 拍照
+    // ---- 拍照（拍完只弹提示，不显示全屏预览）
     this._photoBusy = false;
     this._photoLastAt = 0;
     const photoBtn = $('photo-btn');
@@ -239,21 +239,12 @@ class App {
       } else {
         photoBtn.title = '拍照并下载到本地';
       }
-      // 用 pointerup 而不是 click：click 在移动端可能因 300ms 延迟/触摸合成而
-      // 重复触发一次，直接导致"点一下拍两张"。
       photoBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
         this.takePhoto();
       });
     }
-    const preview = $('shot-preview');
-    preview.addEventListener('click', () => preview.classList.add('hidden'));
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !preview.classList.contains('hidden')) {
-        preview.classList.add('hidden');
-      }
-    });
   }
 
   // ------------------------------------------------------------ 拍照
@@ -283,14 +274,9 @@ class App {
       const canvas = this.renderer.domElement;
       const res = await capturePhoto(() => this._renderSync(), canvas);
 
-      // 缩略图预览：用 capturePhoto 内部刚抓到的 dataURL（不能事后再 toDataURL，
-      // 那时绘制缓冲已被合成清空，会得到空白图）
-      $('shot-img').src = res.dataURL;
-      $('shot-preview').classList.remove('hidden');
-
+      // 拍完不显示全屏预览，只弹一条提示
       if (res.mode === 'opfs') {
-        const n = await listOPFSPhotos();
-        this.notify(`已保存到图库 · ${res.dir}/${res.name}（共 ${n.length} 张）`);
+        this.notify('已保存到图库');
       } else if (res.fallback) {
         this.notify(`图库不可用（${res.fallback}），已改为下载 ${res.filename}`);
       } else {

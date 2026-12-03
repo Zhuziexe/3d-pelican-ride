@@ -196,7 +196,7 @@ export function downloadBlob(blob, filename) {
  * 拍照主流程：一次调用 = 一次截图 = 一个产物（存图库 或 下载，二选一）。
  * @param {Function} renderOnce 渲染一帧（必须同步完成）
  * @param {HTMLCanvasElement} canvas WebGL 的 canvas
- * @returns {Promise<{ok:boolean, mode:'opfs'|'download', filename:string, dir?:string, size?:number, fallback?:string, dataURL:string}>}
+ * @returns {Promise<{ok:boolean, mode:'opfs'|'download', filename:string, dir?:string, size?:number, fallback?:string}>}
  */
 export async function capturePhoto(renderOnce, canvas) {
   // 1) 同步渲染 + 同步快照（顺序不能反，toDataURL 必须紧邻 render）
@@ -215,12 +215,12 @@ export async function capturePhoto(renderOnce, canvas) {
   if (isSameOriginIframe()) {
     try {
       const info = await saveToOPFS(blob, filename);
-      return { ok: true, mode: 'opfs', ...info, dataURL };
+      return { ok: true, mode: 'opfs', ...info };
     } catch (err) {
       // 存图库失败（配额/权限/隐私模式）退化为下载，但绝不两者都做
       downloadBlob(blob, filename);
       return {
-        ok: true, mode: 'download', filename, size: blob.size, dataURL,
+        ok: true, mode: 'download', filename, size: blob.size,
         fallback: (err && err.message) || String(err),
       };
     }
@@ -228,5 +228,5 @@ export async function capturePhoto(renderOnce, canvas) {
 
   // 3) 不在 iframe（或跨源）-> 直接下载
   downloadBlob(blob, filename);
-  return { ok: true, mode: 'download', filename, size: blob.size, dataURL };
+  return { ok: true, mode: 'download', filename, size: blob.size };
 }
