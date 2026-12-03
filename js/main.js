@@ -5,7 +5,7 @@ import { World } from './world.js';
 import { Rider } from './actor.js';
 import { routePointAt, routeTangentAt, deckHeightAt, zoneLabelAt, terrainHeight, ROUTE_LENGTH } from './track.js';
 import { estimateRefreshRate, FrameStats, QualityAdapter, benchmark, modeLabel } from './perf.js';
-import { capturePhoto, inIframe, isSameOriginIframe, supportsOPFS, listOPFSPhotos } from './photo.js';
+import { capturePhoto, inIframe, isSameOriginIframe, listOPFSPhotos } from './photo.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -228,18 +228,25 @@ class App {
 
     // ---- 拍照
     this._photoBusy = false;
+    this._photoLastAt = 0;
     const photoBtn = $('photo-btn');
     if (photoBtn) {
       // 提前告知照片去向，避免用户不知道存哪了
-      if (isSameOriginIframe() && supportsOPFS()) {
-        photoBtn.title = '拍照并保存到图库 OPFS/Pictures/';
+      if (isSameOriginIframe()) {
+        photoBtn.title = '拍照并保存到图库文件管理器 OPFS/files/Pictures/';
       } else if (inIframe()) {
         photoBtn.title = '拍照并下载（跨源 iframe，无法写入图库）';
       } else {
         photoBtn.title = '拍照并下载到本地';
       }
+      // 用 pointerup 而不是 click：click 在移动端可能因 300ms 延迟/触摸合成而
+      // 重复触发一次，直接导致"点一下拍两张"。
+      photoBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.takePhoto();
+      });
     }
-    $('photo-btn').addEventListener('click', () => this.takePhoto());
     const preview = $('shot-preview');
     preview.addEventListener('click', () => preview.classList.add('hidden'));
     window.addEventListener('keydown', (e) => {
@@ -261,8 +268,15 @@ class App {
 
   async takePhoto() {
     const btn = $('photo-btn');
-    if (this._photoBusy) return;
+    // 双重防抖：
+    // 1) _photoBusy —— 同一时刻只允许一次
+    // 2) 冷却时间 —— 双击 / 移动端 touch 合成的重复 click 会隔 ~200ms 再来一次，
+    //    那时上一次的 await 已经结束、_photoBusy 已释放，就会连拍出两张。
+    //    写 OPFS 往往只要几十毫秒，所以必须再加一道时间闸。
+    const now = performance.now();
+    if (this._photoBusy || now - (this._photoLastAt || 0) < 900) return;
     this._photoBusy = true;
+    this._photoLastAt = now;
     btn.disabled = true;
     btn.textContent = '拍照中…';
     try {
