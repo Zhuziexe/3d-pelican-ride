@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>鹈鹕骑行 · 慢慢骑，处处都是风景</title>
+<link rel="stylesheet" href="./style.css" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><text y=%2226%22 font-size=%2226%22>🐦</text></svg>" />
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/build/three.module.js",
+    "three/addons/": "./vendor/three/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <!-- 顶部状态 -->
+  <div id="hud">
+    <div class="hud-row"><span class="hud-key">FPS</span><span id="hud-fps" class="hud-val">--</span></div>
+    <div class="hud-row"><span class="hud-key">模式</span><span id="hud-mode" class="hud-val">标准模式</span></div>
+    <div class="hud-row"><span class="hud-key">进度</span><span id="hud-progress" class="hud-val">0%</span></div>
+    <div class="hud-row hud-dev"><span class="hud-key">DC/TRI</span><span id="hud-stats" class="hud-val">- / -</span></div>
+    <div class="hud-row hud-dev"><span class="hud-key">场景</span><span id="hud-zone" class="hud-val">-</span></div>
+  </div>
+
+  <!-- 自适应降级提示 -->
+  <div id="notice" class="hidden"></div>
+
+  <!-- 骑行中浮层：速度 / 暂停 -->
+  <div id="ride-panel" class="hidden">
+    <div class="rp-row">
+      <span class="rp-key">速度</span>
+      <input id="speed-range" type="range" min="0" max="30" step="1" value="15" />
+      <span id="speed-val" class="rp-val">15</span>
+      <span class="rp-unit">m/s</span>
+    </div>
+    <div class="rp-row rp-actions">
+      <button id="pause-btn" class="rp-btn">暂停</button>
+      <button id="stop-btn" class="rp-btn danger">结束</button>
+    </div>
+  </div>
+
+  <!-- 主页遮罩 -->
+  <div id="overlay">
+    <div class="overlay-inner">
+      <div class="brand">
+        <div class="brand-badge">3D · Pelican Ride</div>
+        <h1>鹈鹕骑行</h1>
+        <p class="slogan">慢慢骑，处处都是风景</p>
+        <p class="sub" id="overlay-sub">选择画质模式，开始一段环线骑行</p>
+      </div>
+
+      <div class="modes" id="modes">
+        <button class="mode" data-mode="smooth">
+          <span class="mode-name">流畅模式</span>
+          <span class="mode-sub">低端机也能玩</span>
+          <span class="mode-meta">DPR ≤1 · 无阴影 · DC&lt;60</span>
+        </button>
+        <button class="mode" data-mode="standard">
+          <span class="mode-name">标准模式</span>
+          <span class="mode-sub">标准模式罢了</span>
+          <span class="mode-meta">DPR ≤1.5 · 阴影1536 · IBL · DC&lt;140</span>
+        </button>
+        <button class="mode" data-mode="ultra">
+          <span class="mode-name">精致模式</span>
+          <span class="mode-sub">你的GPU要炸了</span>
+          <span class="mode-meta">DPR ≤1.5 · 阴影2048 · 全密度 · DC&lt;260</span>
+        </button>
+      </div>
+
+      <div class="bench-row">
+        <button id="bench-btn" class="ghost-btn">检测性能，帮我选</button>
+        <div id="bench-result" class="bench-result"></div>
+      </div>
+
+      <button id="start-btn" class="start-btn">开始骑行</button>
+      <div class="hint">拖动旋转视角 · 滚轮/双指缩放 · 自动前进</div>
+    </div>
+  </div>
+
+  <div id="loading">正在载入场景…</div>
+
+  <script>
+    // 模块加载失败兜底提示（避免一直卡在“载入中”）
+    window.addEventListener('error', function (e) {
+      var t = e && e.target;
+      if (t && t.tagName === 'SCRIPT') {
+        var el = document.getElementById('loading');
+        if (el) {
+          el.textContent = '脚本载入失败：请通过本地静态服务器打开（node serve.js 8123），并确认 vendor/three 目录完整。';
+          el.style.color = '#ffb4a2';
+          el.style.fontSize = '13px';
+          el.style.padding = '0 20px';
+          el.style.textAlign = 'center';
+        }
+      }
+    }, true);
+    window.addEventListener('unhandledrejection', function () {
+      var el = document.getElementById('loading');
+      if (el && !el.classList.contains('hidden')) {
+        el.textContent = '场景初始化失败，请查看控制台报错。';
+      }
+    });
+  </script>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
