@@ -786,39 +786,73 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 // ---------------------------------------------------------------- 统一入口
-export function buildTextureSet(q) {
+/**
+ * 贴图生成任务列表。每项独立生成一张贴图 —— 主线程分段执行，
+// 避免一次性占用 1s+ 导致页面「无响应」。
+ */
+function textureTasks(q) {
   const s = Math.max(128, Math.min(512, q.textureSize));
-  const asphalt = makeAsphalt(s);
-  const wood = makeWood(s);
-  const ground = makeGround(s);
-  const rock = makeRock(Math.round(s * 0.75));
-  const sand = makeSand(Math.round(s * 0.5));
-  const concrete = makeConcrete(Math.round(s * 0.5));
-  const bark = makeBark(Math.round(s * 0.5));
-  const roof = makeRoofTexture(Math.round(s * 0.5));
-  // 立面贴图：整幅「3 层楼」1:1 铺满整面墙（宽扁比例，长条联排）。
-  // 宽 1024 高 480 ≈ 2.13:1，对应约 26m x 12.2m 的墙面。
   const facadeW = Math.max(256, Math.round(s * 2));
   const facadeH = Math.round(facadeW * (480 / 1024));
-  const facade0 = makeFacade(0, facadeW, facadeH);
-  const facade1 = makeFacade(1, facadeW, facadeH);
-  const facade2 = makeFacade(2, facadeW, facadeH);
-  const leaf = makeLeafTexture(Math.round(s * 0.5));
-  const grass = makeGrassTuftTexture(128);
-  const waterN = makeWaterNormal(q.waterDetail >= 2 ? 256 : 128);
-  const waterN2 = makeWaterNormal2(q.waterDetail >= 2 ? 256 : 128);
-  const sky = makeSkyEquirect(q.key === 'ultra' ? 2048 : q.key === 'standard' ? 1024 : 512, { x: 0.46, y: 0.4, z: -0.79 });
-  // 招牌贴图宽高比必须与牌子平面一致：牌子 signW-0.6 = 23.4 宽、signH = 5.0 高
+  const skySize = q.textureSize >= 1024 ? 2048 : q.textureSize >= 512 ? 1024 : 512;
   const SIGN_ASPECT = 23.4 / 5.0;
-  const mallSign = makeMallSign(q.textureSize >= 512 ? 1024 : 512, SIGN_ASPECT);
-  const mallGlass = makeMallGlass(q.textureSize >= 512 ? 512 : 256);
 
+  return [
+    ['asphalt', () => makeAsphalt(s)],
+    ['wood', () => makeWood(s)],
+    ['ground', () => makeGround(s)],
+    ['rock', () => makeRock(Math.round(s * 0.75))],
+    ['sand', () => makeSand(Math.round(s * 0.5))],
+    ['concrete', () => makeConcrete(Math.round(s * 0.5))],
+    ['bark', () => makeBark(Math.round(s * 0.5))],
+    ['roof', () => makeRoofTexture(Math.round(s * 0.5))],
+    ['facade0', () => makeFacade(0, facadeW, facadeH)],
+    ['facade1', () => makeFacade(1, facadeW, facadeH)],
+    ['facade2', () => makeFacade(2, facadeW, facadeH)],
+    ['leaf', () => makeLeafTexture(Math.round(s * 0.5))],
+    ['grass', () => makeGrassTuftTexture(128)],
+    ['waterN', () => makeWaterNormal(q.waterDetail >= 2 ? 256 : 128)],
+    ['waterN2', () => makeWaterNormal2(q.waterDetail >= 2 ? 256 : 128)],
+    ['sky', () => makeSkyEquirect(skySize, { x: 0.46, y: 0.4, z: -0.79 })],
+    ['mallSign', () => makeMallSign(q.textureSize >= 512 ? 1024 : 512, SIGN_ASPECT)],
+    ['mallGlass', () => makeMallGlass(q.textureSize >= 512 ? 512 : 256)],
+  ];
+}
+
+function packTextures(acc) {
   return {
-    asphalt, wood, ground, rock, sand, concrete, bark, roof,
-    facade: [facade0, facade1, facade2],
-    leaf, grass, waterN, waterN2, sky, mallSign, mallGlass,
+    asphalt: acc.asphalt, wood: acc.wood, ground: acc.ground, rock: acc.rock,
+    sand: acc.sand, concrete: acc.concrete, bark: acc.bark, roof: acc.roof,
+    facade: [acc.facade0, acc.facade1, acc.facade2],
+    leaf: acc.leaf, grass: acc.grass,
+    waterN: acc.waterN, waterN2: acc.waterN2,
+    sky: acc.sky, mallSign: acc.mallSign, mallGlass: acc.mallGlass,
     adUrl: './iwuji_ad.jpg',
   };
+}
+
+/**
+ * 分片生成整套贴图：每张之间让出主线程。
+ * @param {object} q 画质对象
+ * @param {(done:number,total:number,name:string)=>void} onProgress
+ */
+export async function buildTextureSetAsync(q, onProgress) {
+  const tasks = textureTasks(q);
+  const acc = {};
+  for (let i = 0; i < tasks.length; i++) {
+    const [name, fn] = tasks[i];
+    acc[name] = fn();
+    if (onProgress) onProgress(i + 1, tasks.length, name);
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  return packTextures(acc);
+}
+
+/** 同步版本（测试/兜底用） */
+export function buildTextureSet(q) {
+  const acc = {};
+  for (const [name, fn] of textureTasks(q)) acc[name] = fn();
+  return packTextures(acc);
 }
 
 export function disposeTextureSet(ts) {

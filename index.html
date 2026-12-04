@@ -23,6 +23,7 @@
     <div class="hud-row"><span class="hud-key">FPS</span><span id="hud-fps" class="hud-val">--</span></div>
     <div class="hud-row"><span class="hud-key">模式</span><span id="hud-mode" class="hud-val">标准模式</span></div>
     <div class="hud-row"><span class="hud-key">进度</span><span id="hud-progress" class="hud-val">0%</span></div>
+    <div class="hud-row"><span class="hud-key">时间</span><span id="hud-time" class="hud-val">14:30</span></div>
     <div class="hud-row hud-dev"><span class="hud-key">DC/TRI</span><span id="hud-stats" class="hud-val">- / -</span></div>
     <div class="hud-row hud-dev"><span class="hud-key">场景</span><span id="hud-zone" class="hud-val">-</span></div>
   </div>
@@ -30,13 +31,19 @@
   <!-- 自适应降级提示 -->
   <div id="notice" class="hidden"></div>
 
-  <!-- 骑行中浮层：速度 / 暂停 -->
+  <!-- 骑行中浮层：速度 / 时间 / 暂停 -->
   <div id="ride-panel" class="hidden">
     <div class="rp-row">
       <span class="rp-key">速度</span>
       <input id="speed-range" type="range" min="0" max="30" step="1" value="15" />
       <span id="speed-val" class="rp-val">15</span>
       <span class="rp-unit">m/s</span>
+    </div>
+    <div class="rp-row">
+      <span class="rp-key">时间</span>
+      <input id="time-range" type="range" min="0" max="24" step="0.05" value="14.5" />
+      <span id="time-val" class="rp-val">14:30</span>
+      <button id="time-auto-btn" class="rp-toggle" title="开启后时间自动流逝">自动</button>
     </div>
     <div class="rp-row rp-actions">
       <button id="photo-btn" class="rp-btn">拍照</button>
@@ -55,22 +62,39 @@
         <p class="sub" id="overlay-sub">选择画质模式，开始一段环线骑行</p>
       </div>
 
-      <div class="modes" id="modes">
-        <button class="mode" data-mode="smooth">
-          <span class="mode-name">流畅模式</span>
-          <span class="mode-sub">低端机也能玩</span>
-          <span class="mode-meta">DPR ≤1 · 无阴影 · DC&lt;60</span>
-        </button>
-        <button class="mode" data-mode="standard">
-          <span class="mode-name">标准模式</span>
-          <span class="mode-sub">标准模式罢了</span>
-          <span class="mode-meta">DPR ≤1.5 · 阴影1536 · IBL · DC&lt;140</span>
-        </button>
-        <button class="mode" data-mode="ultra">
-          <span class="mode-name">精致模式</span>
-          <span class="mode-sub">你的GPU要炸了</span>
-          <span class="mode-meta">DPR ≤1.5 · 阴影2048 · 全密度 · DC&lt;260</span>
-        </button>
+      <div class="settings" id="settings">
+        <div class="set-row" data-axis="dpr">
+          <span class="set-key">画质</span>
+          <div class="seg">
+            <button class="seg-btn" data-value="d1">1.0</button>
+            <button class="seg-btn" data-value="d125">1.25</button>
+            <button class="seg-btn" data-value="d15">1.5</button>
+          </div>
+        </div>
+        <div class="set-row" data-axis="view">
+          <span class="set-key">视野</span>
+          <div class="seg seg-2">
+            <button class="seg-btn" data-value="mid">中</button>
+            <button class="seg-btn" data-value="far">远</button>
+          </div>
+        </div>
+        <div class="set-row" data-axis="detail">
+          <span class="set-key">精细度</span>
+          <div class="seg">
+            <button class="seg-btn" data-value="low">低</button>
+            <button class="seg-btn" data-value="mid">中</button>
+            <button class="seg-btn" data-value="high">高</button>
+          </div>
+        </div>
+        <div class="set-row" data-axis="light">
+          <span class="set-key">光影</span>
+          <div class="seg">
+            <button class="seg-btn" data-value="off">关</button>
+            <button class="seg-btn" data-value="std">标准</button>
+            <button class="seg-btn" data-value="hi">精致</button>
+          </div>
+        </div>
+        <div class="set-summary" id="set-summary"></div>
       </div>
 
       <div class="bench-row">
@@ -92,7 +116,7 @@
       if (t && t.tagName === 'SCRIPT') {
         var el = document.getElementById('loading');
         if (el) {
-          el.textContent = '脚本载入失败：请通过本地静态服务器打开（node serve.js 8123），并确认 vendor/three 目录完整。';
+          el.innerHTML = '<div style="margin-bottom:14px;font-size:16px;">脚本载入失败</div><div><a href="../" class="ghost-btn" style="text-decoration:none;">一只无聊的竹子</a></div>';
           el.style.color = '#ffb4a2';
           el.style.fontSize = '13px';
           el.style.padding = '0 20px';

@@ -1,5 +1,5 @@
 // 性能：刷新率估算 / 帧率采样 / 自适应降级 / 基准检测
-import { QUALITY, BENCH_FRAMES, BENCH_WARMUP, MODE_ORDER } from './config.js';
+import { BENCH_FRAMES, BENCH_WARMUP } from './config.js';
 
 /** 估算屏幕刷新率：连续采 rAF 间隔取中位数，归一到常见值 */
 export function estimateRefreshRate(samples = 40) {
@@ -93,9 +93,22 @@ export class QualityAdapter {
     const q = this.app.quality;
     const ratio = Math.min(1, avgFps / this.refreshHz);
     this.lastRatio = ratio;
-    const target = q.targetRatio[0];
-    // 留 4% 容忍
-    if (ratio < target - 0.04) {
+
+    /* 判断是否「需要降级」时，不能只看「相对刷新率的达成率」。
+       90Hz/120Hz 屏幕上，流畅模式的 targetRatio 下限 0.70 意味着要 63/84 FPS，
+       中端机本来就只有 60 FPS 左右 —— 达成率永远不达标，会误判成性能不足
+       一路降级到底，但降到 dpr 下限也没用，纯属白降还伤画质。
+
+       正确做法：取「相对帧率」与「绝对帧率」两个门槛里更宽松的那个。
+       即：只要能稳住 55 FPS（肉眼流畅），就不再降级，
+       哪怕屏幕是 120Hz、达成率只有 46%。 */
+    const ABS_FLOOR_FPS = 55;      // 绝对流畅下限
+    const relOk = ratio >= q.targetRatio[0] - 0.04;
+    const absOk = avgFps >= ABS_FLOOR_FPS;
+    // 两者只要有一个满足就不降级
+    const ok = relOk || absOk;
+
+    if (!ok) {
       this.lowTimer += dt;
     } else {
       this.lowTimer = Math.max(0, this.lowTimer - dt * 0.8);
@@ -110,10 +123,16 @@ export class QualityAdapter {
     const app = this.app;
     const q = app.quality;
 
-    // 阶段 0：先降 devicePixelRatio，一直降到该模式下限
+    /* 自适应降级只做「不重建世界」的事：
+       1) 降 devicePixelRatio（立即生效，零重建）
+       2) 缩短远景剔除距离（改运行时字段，零重建）
+       3) 减少装饰物实例数（改 mesh.count，零重建）
+       绝不在这里改贴图分辨率或重建几何 —— 那会阻塞主线程，正是要避免的。 */
+
+    // 阶段 0：降 DPR，一直到下限
     if (this.stage === 0) {
       const cur = app.renderer.getPixelRatio();
-      const next = Math.max(q.dprFloor, Math.round((cur - 0.25) * 100) / 100);
+      const next = Math.max(q.dprFloor, Math.round((cur - 0.2) * 100) / 100);
       if (next < cur - 0.001) {
         app.setPixelRatio(next);
         app.notify('已自动降低分辨率以保持流畅');
@@ -122,24 +141,21 @@ export class QualityAdapter {
       this.stage = 1;
     }
 
-    // 阶段 1：降远景 LOD 与分块剔除距离
+    // 阶段 1：缩短远景距离
     if (this.stage === 1) {
       if (app.world) {
-        app.world.q.lodFar = Math.max(120, Math.round(q.lodFar * 0.78));
-        app.world.q.lodMid = Math.max(70, Math.round(q.lodMid * 0.8));
+        app.world.q.lodFar = Math.max(140, Math.round(q.lodFar * 0.75));
         app.world.q.chunkCull = Math.max(110, Math.round(q.chunkCull * 0.8));
       }
       this.stage = 2;
-      app.notify('已自动降低远景距离以保持流畅');
+      app.notify('已自动缩短远景距离以保持流畅');
       return;
     }
 
     // 阶段 2：减少装饰物实例数
     if (this.stage === 2) {
       if (app.world) {
-        app.world.q.treeDensity = Math.max(0.15, q.treeDensity * 0.7);
-        app.world.q.propDensity = Math.max(0.2, q.propDensity * 0.7);
-        app.world.setDecorationScale(0.72);
+        app.world.setDecorationScale(0.7);
       }
       this.stage = 3;
       app.notify('已自动减少装饰物数量以保持流畅');
@@ -152,22 +168,24 @@ export class QualityAdapter {
 }
 
 /**
- * 性能检测：临时切到固定基准配置（标准模式）跑 72 帧，
- * 采样 avgFPS 与 p95 帧时间；不重建场景、不阻塞渲染。
+ * 性能检测：在当前画质下跑固定帧数，采样真实 avgFPS 与 p95 帧时间。
+ * 不再切换任何「基准配置」—— 测的就是用户眼前这一套设置的真实表现，
+ * 结果直接用于自适应升/降档（见 config.adaptiveStep）。
+ * 采样期间锁住自适应降级，避免它自己改动 DPR 干扰测量。
  */
 export async function benchmark(app, refreshHz) {
   const waitFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
 
-  // 1. 固定基准配置（不重建世界，仅改运行时参数）
-  app.enterBenchProfile();
-  app.adapter && (app.adapter.lock = true);
-  app.stats.reset();
+  // 锁住自适应降级，保证采样期间画质不被自己改动
+  const adapterWasLocked = app.adapter ? app.adapter.lock : undefined;
+  if (app.adapter) app.adapter.lock = true;
+  app.stats && app.stats.reset();
 
   try {
-    // 2. 预热
+    // 预热：丢掉前几帧（shader 编译、GC、贴图上传等都集中在这里）
     for (let i = 0; i < BENCH_WARMUP; i++) await waitFrame();
 
-    // 3. 采样
+    // 采样
     const deltas = [];
     let last = performance.now();
     for (let i = 0; i < BENCH_FRAMES; i++) {
@@ -175,6 +193,7 @@ export async function benchmark(app, refreshHz) {
       const now = performance.now();
       const dt = now - last;
       last = now;
+      // 过滤掉极端值（切标签页、系统卡顿）
       if (dt > 0 && dt < 500) deltas.push(dt);
     }
 
@@ -185,62 +204,16 @@ export async function benchmark(app, refreshHz) {
     const avgFps = 1000 / avgMs;
     const ratio = Math.min(1, avgFps / refreshHz);
 
-    const hw = app.hardware || {};
-    const recommend = recommendMode({ ratio, p95Ms, avgMs, refreshHz, hw });
-    return {
-      avgFps,
-      p95Ms,
-      avgMs,
-      ratio,
-      refreshHz,
-      stable,
-      recommend: recommend.mode,
-      note: recommend.note,
-    };
+    return { avgFps, p95Ms, avgMs, ratio, refreshHz, stable };
   } finally {
-    // 4. 恢复用户当前选择
-    app.exitBenchProfile();
-    app.adapter && (app.adapter.lock = false);
+    // 恢复原来的锁定状态
+    if (app.adapter) app.adapter.lock = adapterWasLocked === undefined ? false : adapterWasLocked;
   }
 }
 
-export function recommendMode({ ratio, p95Ms, avgMs, refreshHz, hw }) {
-  const stable = p95Ms < avgMs * 2.2;
-  const lowEndMobile = hw.mobile && ((hw.cores && hw.cores <= 4) || (hw.memory && hw.memory <= 4));
-  let mode = 'standard';
-  let note = '';
-
-  if (ratio >= 0.92 && stable) {
-    mode = 'ultra';
-    if (refreshHz <= 65) {
-      note = '屏幕为 60Hz，可尝试精致模式提升画面';
-    } else if (hw.discreteGpu) {
-      note = '检测到独立显卡，可尝试更高帧率';
-    } else {
-      note = '性能充足，可开启精致模式';
-    }
-  } else if (ratio >= 0.72) {
-    mode = 'standard';
-    if (refreshHz >= 90) note = '你的屏幕支持高刷，流畅/标准模式可尝试跑更高帧率';
-    else note = '性能适中，标准模式更均衡';
-  } else {
-    mode = 'smooth';
-    note = '为保证流畅，优先推荐流畅模式';
-  }
-
-  if (mode !== 'smooth' && lowEndMobile) {
-    mode = 'smooth';
-    note = '检测到低端移动设备，推荐流畅模式';
-  }
-
-  return { mode, note };
-}
-
-export function modeLabel(key) {
-  return QUALITY[key]?.label || key;
-}
-
-export function nextMode(key) {
-  const i = MODE_ORDER.indexOf(key);
-  return MODE_ORDER[Math.min(MODE_ORDER.length - 1, i + 1)] || key;
+/* 升/降档决策在 config.js 的 adaptiveStep()：用实测帧率在当前档位阶梯上走一步。
+   这里保留一个兼容包装，避免旧调用点报错。 */
+export function recommendMode({ avgMs }) {
+  const fps = avgMs > 0 ? 1000 / avgMs : 60;
+  return { fps };
 }

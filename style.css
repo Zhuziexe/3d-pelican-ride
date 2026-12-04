@@ -74,29 +74,35 @@ html, body {
 .slogan { margin: 0 0 4px; color: var(--accent); font-size: clamp(14px, 2.2vw, 17px); letter-spacing: .12em; }
 .sub { margin: 0 0 18px; color: var(--ink-dim); font-size: 12.5px; }
 
-.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
-.mode {
-  appearance: none; cursor: pointer; text-align: left;
-  background: rgba(255, 255, 255, 0.045);
+/* ---------- 四轴画质设置 ---------- */
+.settings { display: flex; flex-direction: column; gap: 9px; margin: 0 0 15px; }
+.set-row { display: flex; align-items: center; gap: 12px; }
+.set-key {
+  width: 54px; flex: none; text-align: right;
+  font-size: 12.5px; color: var(--ink-dim); letter-spacing: .1em;
+}
+.seg { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+/* 视野轴只剩两档：等分两列，按钮不会被拉成两个大长条 */
+.seg-2 { grid-template-columns: repeat(2, 1fr); }
+.seg-btn {
+  appearance: none; cursor: pointer; font-family: inherit;
+  padding: 8px 4px; border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.13);
-  border-radius: 12px; color: var(--ink);
-  padding: 12px 12px 10px; display: flex; flex-direction: column; gap: 3px;
-  transition: border-color .16s, background .16s, transform .16s;
-  font-family: inherit;
-  min-height: 96px;
+  color: var(--ink);
+  font-size: 12.5px; letter-spacing: .05em;
+  transition: background .14s, border-color .14s, color .14s;
 }
-.mode:hover { background: rgba(255, 255, 255, 0.08); }
-.mode:active { transform: scale(.985); }
-.mode.selected {
-  border-color: var(--accent);
-  background: rgba(255, 209, 102, 0.13);
-  box-shadow: inset 0 0 0 1px rgba(255, 209, 102, .5);
+.seg-btn:hover { background: rgba(255, 255, 255, 0.11); }
+.seg-btn.selected {
+  background: linear-gradient(180deg, rgba(76, 201, 240, .30), rgba(76, 201, 240, .15));
+  border-color: rgba(76, 201, 240, .75);
+  color: #eaf8ff; font-weight: 700;
 }
-.mode-name { font-size: 14.5px; font-weight: 700; }
-.mode.selected .mode-name { color: var(--accent); }
-.mode-sub { font-size: 11.5px; color: #9fb0c4; }
-.mode.selected .mode-sub { color: #e8d8a8; }
-.mode-meta { font-size: 10px; color: #6b7d92; margin-top: 4px; letter-spacing: .02em; }
+.set-summary {
+  font-size: 11.5px; color: #7f93a8; letter-spacing: .04em;
+  padding-left: 66px; min-height: 15px; text-align: left;
+}
 
 .bench-row { display: flex; flex-direction: column; align-items: center; gap: 7px; margin-bottom: 16px; }
 .ghost-btn {
@@ -150,6 +156,36 @@ html, body {
 #speed-range::-moz-range-thumb {
   width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: none; cursor: pointer;
 }
+/* 时间滑块：轨道本身就是一天的色带（夜-晨-日-暮-夜） */
+#time-range {
+  flex: 1; appearance: none; height: 4px; border-radius: 2px;
+  background: linear-gradient(90deg,
+    #101828 0%, #1d2b45 17%, #3a4a6a 23%,
+    #ffb070 27%, #dfe6ea 33%, #cfdde6 50%, #d8e2e6 62%,
+    #ffc98a 72%, #ff8a4a 78%, #b3526a 81%, #243046 87%, #101828 100%);
+  outline: none; cursor: pointer;
+}
+#time-range::-webkit-slider-thumb {
+  appearance: none; width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; border: 2px solid var(--accent); cursor: pointer;
+}
+#time-range::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; border: 2px solid var(--accent); cursor: pointer;
+}
+.rp-toggle {
+  appearance: none; cursor: pointer; font-family: inherit; font-size: 11px;
+  padding: 3px 10px; border-radius: 5px; white-space: nowrap;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #8fa3bb;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.rp-toggle:hover { background: rgba(255, 255, 255, 0.13); }
+.rp-toggle.on {
+  color: #0d1520; background: var(--accent);
+  border-color: var(--accent); font-weight: 700;
+}
 .rp-actions { justify-content: center; gap: 10px; }
 .rp-btn {
   appearance: none; cursor: pointer; font-family: inherit; font-size: 12px;
@@ -170,7 +206,7 @@ html, body {
   position: fixed; inset: 0; z-index: 80; display: flex;
   align-items: center; justify-content: center;
   background: #0b1018; color: #8fa3bb; font-size: 14px; letter-spacing: .1em;
-  transition: opacity .3s ease;
+  transition: opacity .3s ease; flex-direction: column;
 }
 #loading.hidden { opacity: 0; pointer-events: none; }
 
